@@ -1,5 +1,5 @@
 server:
-  forward-headers-strategy: framework
+  forward-headers-strategy: none
   servlet:
     session:
       cookie:

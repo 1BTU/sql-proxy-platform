@@ -5,6 +5,11 @@ import com.example.dmdatabaseapi.entity.ProxyRequest;
 import com.example.dmdatabaseapi.entity.ProxyView;
 import com.example.dmdatabaseapi.service.ProxyService;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpSession;
+import com.example.dmdatabaseapi.service.CryptoService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
+import java.util.Objects;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -14,9 +19,15 @@ import java.util.List;
 @RequestMapping("/api/admin/proxies")
 public class AdminProxyController {
     private final ProxyService proxyService;
+    private final CryptoService crypto;
+    private final ObjectMapper mapper;
+    private static final String PREVIEW_KEY = AdminProxyController.class.getName() + ".preview";
+    private record PreviewProof(Long proxyId, Integer version, String digest, Instant expiresAt) {}
 
-    public AdminProxyController(ProxyService proxyService) {
+    public AdminProxyController(ProxyService proxyService, CryptoService crypto, ObjectMapper mapper) {
         this.proxyService = proxyService;
+        this.crypto = crypto;
+        this.mapper = mapper;
     }
 
     @GetMapping
@@ -30,14 +41,41 @@ public class AdminProxyController {
     }
 
     @PostMapping
-    public ApiResponse<ProxyView> create(@Valid @RequestBody ProxyRequest request) {
-        return ApiResponse.success(proxyService.create(request));
+    public ApiResponse<ProxyView> create(@Valid @RequestBody ProxyRequest request, HttpSession session) {
+        return ApiResponse.success(applyPreview(null, request, proxyService.create(request), session));
     }
 
     @PutMapping("/{id}")
-    public ApiResponse<ProxyView> update(@PathVariable long id, @Valid @RequestBody ProxyRequest request) {
-        return ApiResponse.success(proxyService.update(id, request));
+    public ApiResponse<ProxyView> update(@PathVariable long id, @Valid @RequestBody ProxyRequest request, HttpSession session) {
+        return ApiResponse.success(applyPreview(id, request, proxyService.update(id, request), session));
     }
+
+    @PostMapping("/test-preview")
+    public ApiResponse<String> testPreview(@Valid @RequestBody PreviewRequest request, HttpSession session) {
+        session.removeAttribute(PREVIEW_KEY);
+        Integer version = proxyService.testPreview(request.proxyId(), request.config());
+        session.setAttribute(PREVIEW_KEY, new PreviewProof(request.proxyId(), version,
+                digest(request.config()), Instant.now().plusSeconds(600)));
+        return ApiResponse.success("连接成功，尚未保存；10 分钟内保存相同配置可直接发布");
+    }
+
+    private ProxyView applyPreview(Long id, ProxyRequest request, ProxyView saved, HttpSession session) {
+        Object value = session.getAttribute(PREVIEW_KEY);
+        session.removeAttribute(PREVIEW_KEY);
+        if (value instanceof PreviewProof proof && Objects.equals(id, proof.proxyId())
+                && Instant.now().isBefore(proof.expiresAt()) && proof.digest().equals(digest(request))
+                && saved.configVersion() == (proof.version() == null ? 1 : proof.version() + 1)) {
+            return proxyService.acceptPreview(saved.id(), saved.configVersion());
+        }
+        return saved;
+    }
+
+    private String digest(ProxyRequest request) {
+        try { return crypto.sha256(mapper.writeValueAsString(request)); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw new IllegalArgumentException("配置格式错误"); }
+    }
+
+    public record PreviewRequest(Long proxyId, @jakarta.validation.constraints.NotNull @Valid ProxyRequest config) {}
 
     @DeleteMapping("/{id}")
     public ApiResponse<String> delete(@PathVariable long id) {
@@ -105,4 +143,12 @@ public class AdminProxyController {
 
     public record TokenRequest(String remark) {
     }
+
+    @PutMapping("/{id}/tokens/{tokenId}/ip-whitelist")
+    public ApiResponse<ProxyService.TokenView> updateWhitelist(@PathVariable long id, @PathVariable long tokenId,
+                                                               @RequestBody WhitelistRequest request) {
+        return ApiResponse.success(proxyService.updateTokenIpWhitelist(id, tokenId, request.allowedIps()));
+    }
+
+    public record WhitelistRequest(List<String> allowedIps) {}
 }

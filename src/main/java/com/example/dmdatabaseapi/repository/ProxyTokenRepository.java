@@ -75,11 +75,15 @@ public class ProxyTokenRepository {
                 tokenHash, tokenCipher, Instant.now().toString(), proxyId, tokenId);
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public void delete(long proxyId, long tokenId) {
+        jdbcTemplate.update("DELETE FROM token_ip_allowlist WHERE token_id IN (SELECT id FROM proxy_token WHERE proxy_id = ? AND id = ?)", proxyId, tokenId);
         jdbcTemplate.update("DELETE FROM proxy_token WHERE proxy_id = ? AND id = ?", proxyId, tokenId);
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public void deleteByProxyId(long proxyId) {
+        jdbcTemplate.update("DELETE FROM token_ip_allowlist WHERE token_id IN (SELECT id FROM proxy_token WHERE proxy_id = ?)", proxyId);
         jdbcTemplate.update("DELETE FROM proxy_token WHERE proxy_id = ?", proxyId);
     }
 }

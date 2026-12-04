@@ -17,12 +17,27 @@ public class SqlSafetyValidator {
             "CREATE", "ALTER", "DROP", "TRUNCATE", "GRANT", "REVOKE", "CALL", "EXEC", "EXECUTE",
             "COMMIT", "ROLLBACK", "SAVEPOINT", "SET", "RESET", "USE", "COPY", "LOAD", "UNLOAD",
             "VACUUM", "ANALYZE", "REFRESH", "DECLARE", "BEGIN", "FUNCTION", "PROCEDURE");
+    private static final Set<String> SIDE_EFFECT_FUNCTIONS = Set.of("NEXTVAL", "SETVAL", "SET_CONFIG",
+            "LO_CREATE", "LO_CREAT", "LO_UNLINK", "LO_IMPORT", "LO_EXPORT", "LO_PUT", "LOWRITE",
+            "GET_LOCK", "RELEASE_LOCK", "RELEASE_ALL_LOCKS", "LOAD_FILE",
+            "PG_NOTIFY", "PG_LOGICAL_EMIT_MESSAGE", "DBLINK", "DBLINK_EXEC");
+
+    private record CheckedSql(String sql, List<SqlLexicalScanner.Token> tokens, ReadOnlyCommands.Command command) {}
 
     public String validate(String sql) {
         return validate(sql, null);
     }
 
     public String validate(String sql, ProxyConfig proxy) {
+        return analyze(sql, proxy).sql();
+    }
+
+    ReadOnlyCommands.Execution prepare(String sql, ProxyConfig proxy) {
+        var checked = analyze(sql, proxy);
+        return ReadOnlyCommands.prepare(checked.sql(), checked.tokens(), checked.command(), proxy);
+    }
+
+    private CheckedSql analyze(String sql, ProxyConfig proxy) {
         if (sql == null || sql.isBlank()) {
             throw new IllegalArgumentException("SQL 不能为空");
         }
@@ -32,12 +47,17 @@ public class SqlSafetyValidator {
         boolean alternate = (type == null || "mysql".equalsIgnoreCase(type) || PgSchemaPolicy.isPostgres(type))
                 && cleaned.contains("\\");
         SqlLexicalScanner.MalformedSqlException malformed = null;
-        boolean valid = false;
+        CheckedSql valid = null;
         // Check both escaping modes: a write must not hide behind session string settings.
         for (boolean escapes : alternate ? new boolean[]{false, true} : new boolean[]{false}) {
             try {
-                check(SqlLexicalScanner.scan(cleaned, type, escapes));
-                valid = true;
+                var tokens = singleStatement(SqlLexicalScanner.scan(cleaned, type, escapes));
+                var command = ReadOnlyCommands.parse(tokens, type);
+                if (command == null) check(tokens, type, true);
+                else if (command.kind() == ReadOnlyCommands.Kind.EXPLAIN) {
+                    check(tokens.subList(command.queryIndex(), tokens.size()), type, true);
+                } else check(tokens, type, false);
+                if (valid == null) valid = new CheckedSql(cleaned, tokens, command);
             } catch (SqlLexicalScanner.MalformedSqlException e) {
                 // Even an unterminated alternative quoting mode must not hide an earlier
                 // statement separator or write (e.g. a NO_BACKSLASH_ESCAPES session).
@@ -50,27 +70,34 @@ public class SqlSafetyValidator {
                 malformed = e;
             }
         }
-        if (!valid) throw malformed == null ? new IllegalArgumentException("SQL 不能为空") : malformed;
-        return cleaned;
+        if (valid == null) throw malformed == null ? new IllegalArgumentException("SQL 不能为空") : malformed;
+        return valid;
     }
 
-    private void check(List<SqlLexicalScanner.Token> all) {
+    private List<SqlLexicalScanner.Token> singleStatement(List<SqlLexicalScanner.Token> all) {
         if (all.isEmpty()) throw new IllegalArgumentException("SQL 不能为空");
         int end = all.size();
         if (all.get(end - 1).symbol(";")) end--;
         List<SqlLexicalScanner.Token> tokens = all.subList(0, end);
         if (tokens.isEmpty()) throw new IllegalArgumentException("SQL 不能为空");
+        if (tokens.stream().anyMatch(token -> token.symbol(";"))) {
+            throw new IllegalArgumentException("仅允许执行一条只读 SQL");
+        }
+        return tokens;
+    }
+
+    private void check(List<SqlLexicalScanner.Token> tokens, String type, boolean requireSelect) {
         int head = 0;
         while (head < tokens.size() && tokens.get(head).symbol("(")) head++;
-        if (head == tokens.size() || (!tokens.get(head).word("SELECT") && !tokens.get(head).word("WITH"))) {
-            throw new IllegalArgumentException("仅允许 SELECT 或 WITH ... SELECT 查询");
+        if (head == tokens.size() || (requireSelect && !tokens.get(head).word("SELECT") && !tokens.get(head).word("WITH"))) {
+            throw new IllegalArgumentException("仅允许单条只读 SQL（如 SELECT、SHOW TABLES、DESCRIBE 或只读查询的 EXPLAIN）");
         }
         int depth = 0;
+        boolean oracleLike = OracleSupport.isOracle(type) || "dm".equalsIgnoreCase(type) || "dameng".equalsIgnoreCase(type);
         boolean mainSelect = tokens.get(head).word("SELECT");
         Map<Integer, Boolean> withQueries = new HashMap<>();
         for (int i = 0; i < tokens.size(); i++) {
             var token = tokens.get(i);
-            if (token.symbol(";")) throw new IllegalArgumentException("仅允许执行一条只读 SQL");
             if (token.symbol("(")) depth++;
             if (token.symbol(")") && --depth < 0) throw new IllegalArgumentException("SQL 括号不匹配");
             if (token.symbol(")")) {
@@ -78,6 +105,20 @@ public class SqlSafetyValidator {
                 withQueries.keySet().removeIf(level -> level > currentDepth);
             }
             if (token.word("SELECT") && depth == head) mainSelect = true;
+            if (oracleLike && (token.word("NEXTVAL") || token.text().equals("\"NEXTVAL\""))
+                    && i > 0 && tokens.get(i - 1).symbol(".")) {
+                throw new IllegalArgumentException("只读查询不允许推进序列");
+            }
+            if (i + 1 < tokens.size() && tokens.get(i + 1).symbol("(")) {
+                String name = token.text().toUpperCase(Locale.ROOT);
+                if (token.kind() == SqlLexicalScanner.Kind.IDENTIFIER) name = name.substring(1, name.length() - 1);
+                if ((token.kind() == SqlLexicalScanner.Kind.WORD || token.kind() == SqlLexicalScanner.Kind.IDENTIFIER)
+                        && (SIDE_EFFECT_FUNCTIONS.contains(name) || name.startsWith("PG_ADVISORY_")
+                            || name.startsWith("PG_TRY_ADVISORY_"))
+                        && !words(tokens, i - 1, "WITH", name)) {
+                    throw new IllegalArgumentException("只读查询不允许有副作用的函数");
+                }
+            }
             if (token.kind() != SqlLexicalScanner.Kind.WORD) continue;
             String word = token.text().toUpperCase(Locale.ROOT);
             boolean firstInParentheses = i > 0 && tokens.get(i - 1).symbol("(");
@@ -107,11 +148,11 @@ public class SqlSafetyValidator {
             }
         }
         if (depth != 0) throw new IllegalArgumentException("SQL 括号不匹配");
-        if (!mainSelect) throw new IllegalArgumentException("WITH 必须以 SELECT 查询返回结果");
+        if (requireSelect && !mainSelect) throw new IllegalArgumentException("WITH 必须以 SELECT 查询返回结果");
     }
 
     private boolean words(List<SqlLexicalScanner.Token> tokens, int index, String... words) {
-        if (index + words.length > tokens.size()) return false;
+        if (index < 0 || index + words.length > tokens.size()) return false;
         for (int i = 0; i < words.length; i++) if (!tokens.get(index + i).word(words[i])) return false;
         return true;
     }

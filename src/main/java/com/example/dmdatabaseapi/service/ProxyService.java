@@ -27,15 +27,19 @@ public class ProxyService {
     private final CryptoService cryptoService;
     private final TokenService tokenService;
     private final TargetDataSourceManager dataSourceManager;
+    private final TokenUsageService usageService;
+    private final TokenIpPolicy ipPolicy;
 
     public ProxyService(ProxyRepository repository, ProxyTokenRepository tokenRepository,
                         CryptoService cryptoService, TokenService tokenService,
-                        TargetDataSourceManager dataSourceManager) {
+                        TargetDataSourceManager dataSourceManager, TokenUsageService usageService, TokenIpPolicy ipPolicy) {
         this.repository = repository;
         this.tokenRepository = tokenRepository;
         this.cryptoService = cryptoService;
         this.tokenService = tokenService;
         this.dataSourceManager = dataSourceManager;
+        this.usageService = usageService;
+        this.ipPolicy = ipPolicy;
     }
 
     public List<ProxyView> list() {
@@ -50,6 +54,7 @@ public class ProxyService {
         validateType(request.dbType());
         PgSchemaPolicy.configuredSchema(request.dbType(), request.schema());
         OracleSupport.validate(request);
+        MySqlSupport.sslMode(request.dbType(), request.mysqlSslMode());
         if (request.password() == null || request.password().isBlank()) {
             throw new IllegalArgumentException("新建代理时数据库密码不能为空");
         }
@@ -66,10 +71,12 @@ public class ProxyService {
         PgSchemaPolicy.configuredSchema(request.dbType(), request.schema());
         OracleSupport.validate(request);
         ProxyConfig existing = require(id);
+        String mysqlSslMode = MySqlSupport.sslMode(request.dbType(),
+                request.mysqlSslMode() != null ? request.mysqlSslMode() : existing.mysqlSslMode());
         String passwordCipher = request.password() == null || request.password().isBlank()
                 ? existing.passwordCipher() : cryptoService.encrypt(request.password());
         try {
-            repository.update(id, request, passwordCipher);
+            repository.update(id, request, passwordCipher, mysqlSslMode);
             dataSourceManager.evict(id);
             return get(id);
         } catch (DataIntegrityViolationException e) {
@@ -79,6 +86,44 @@ public class ProxyService {
 
     public ProxyView test(long id) {
         ProxyConfig proxy = require(id);
+        try {
+            checkConnection(proxy);
+            repository.markTested(id, proxy.configVersion(), "连接成功");
+            return get(id);
+        } catch (IllegalArgumentException e) {
+            repository.markTestFailed(id, e.getMessage());
+            throw e;
+        }
+    }
+
+    /** Test a transient configuration without touching saved configuration or live pools. */
+    public Integer testPreview(Long id, ProxyRequest request) {
+        validateType(request.dbType());
+        PgSchemaPolicy.configuredSchema(request.dbType(), request.schema());
+        OracleSupport.validate(request);
+        ProxyConfig existing = id == null ? null : require(id);
+        String passwordCipher;
+        if (request.password() == null || request.password().isBlank()) {
+            if (existing == null) throw new IllegalArgumentException("新建代理时数据库密码不能为空");
+            passwordCipher = existing.passwordCipher();
+        } else passwordCipher = cryptoService.encrypt(request.password());
+        String ssl = MySqlSupport.sslMode(request.dbType(), request.mysqlSslMode() != null
+                ? request.mysqlSslMode() : existing == null ? null : existing.mysqlSslMode());
+        ProxyConfig preview = new ProxyConfig(id == null ? -1 : id, request.name(), request.dbType(),
+                request.host(), request.port(), request.database(), request.schema(), request.username(), passwordCipher,
+                request.maxRows(), request.queryTimeoutSeconds(), "DRAFT", 1, null, null, null, null, null, null, null,
+                request.oracleConnectionMode(), ssl);
+        checkConnection(preview);
+        return existing == null ? null : existing.configVersion();
+    }
+
+    public ProxyView acceptPreview(long id, int version) {
+        repository.markTested(id, version, "表单连接测试成功");
+        return get(id);
+    }
+
+    private void checkConnection(ProxyConfig proxy) {
+        long id = proxy.id();
         try (HikariDataSource dataSource = dataSourceManager.createForTest(
                 proxy, cryptoService.decrypt(proxy.passwordCipher()));
              Connection connection = dataSource.getConnection();
@@ -91,20 +136,23 @@ public class ProxyService {
                     ? OracleSupport.beginReadOnly(connection, Math.min(proxy.queryTimeoutSeconds(), 30)) : null) {
                 statement.execute(OracleSupport.testSql(proxy.dbType()));
             }
-            repository.markTested(id, proxy.configVersion(), "连接成功");
-            return get(id);
         } catch (IllegalArgumentException e) {
-            repository.markTestFailed(id, e.getMessage());
             throw e;
         } catch (Exception e) {
+            if (MySqlSupport.isMySql(proxy.dbType())) {
+                String errorId = UUID.randomUUID().toString().substring(0, 8);
+                log.warn("MySQL connection test failed: errorId={}, proxyId={}", errorId, id, e);
+                var tlsError = QueryErrorClassifier.classifyMySqlTls(e, errorId);
+                String message = tlsError != null ? tlsError.message()
+                        : "MySQL 连接失败，请检查地址、端口、数据库和账号信息（错误编号：" + errorId + "）";
+                throw new IllegalArgumentException(message);
+            }
             if (OracleSupport.isOracle(proxy.dbType())) {
                 String errorId = UUID.randomUUID().toString().substring(0, 8);
                 log.error("Oracle connection test failed: errorId={}, proxyId={}", errorId, id, e);
                 String message = QueryErrorClassifier.classify(e, errorId).message();
-                repository.markTestFailed(id, message);
                 throw new IllegalArgumentException(message);
             }
-            repository.markTestFailed(id, "连接失败");
             throw new IllegalArgumentException("连接失败，请检查地址、端口、数据库和账号信息");
         }
     }
@@ -151,7 +199,7 @@ public class ProxyService {
 
     public List<TokenView> listTokens(long id) {
         require(id);
-        return tokenRepository.findByProxyId(id).stream().map(TokenView::from).toList();
+        return tokenRepository.findByProxyId(id).stream().map(this::tokenView).toList();
     }
 
     public TokenResult createToken(long id, String remark) {
@@ -173,7 +221,7 @@ public class ProxyService {
         require(id);
         requireToken(id, tokenId);
         tokenRepository.updateRemark(id, tokenId, normalizeRemark(remark));
-        return TokenView.from(requireToken(id, tokenId));
+        return tokenView(requireToken(id, tokenId));
     }
 
     public TokenResult regenerateToken(long id, long tokenId) {
@@ -188,12 +236,14 @@ public class ProxyService {
     public void revokeToken(long id, long tokenId) {
         require(id);
         requireToken(id, tokenId);
+        usageService.retainBeforeDelete(id, tokenId);
         tokenRepository.delete(id, tokenId);
     }
 
     public void delete(long id) {
         require(id);
         dataSourceManager.evict(id);
+        usageService.retainBeforeDelete(id, null);
         tokenRepository.deleteByProxyId(id);
         repository.delete(id);
     }
@@ -241,11 +291,18 @@ public class ProxyService {
         }
     }
 
-    public record TokenView(long id, long proxyId, String remark, String createdAt, String updatedAt) {
-        public static TokenView from(ProxyToken token) {
-            return new TokenView(token.id(), token.proxyId(), token.remark(), token.createdAt(), token.updatedAt());
-        }
+    private TokenView tokenView(ProxyToken token) {
+        return new TokenView(token.id(), token.proxyId(), token.remark(), token.createdAt(), token.updatedAt(), ipPolicy.rules(token.id()));
     }
+
+    public TokenView updateTokenIpWhitelist(long id, long tokenId, List<String> allowedIps) {
+        require(id);
+        ProxyToken token = requireToken(id, tokenId);
+        ipPolicy.update(tokenId, allowedIps);
+        return tokenView(token);
+    }
+
+    public record TokenView(long id, long proxyId, String remark, String createdAt, String updatedAt, List<String> allowedIps) {}
 
     public record TokenResult(long id, String remark, String token, ProxyView proxy) {
     }

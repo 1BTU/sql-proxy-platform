@@ -3,6 +3,7 @@ package com.example.dmdatabaseapi.repository;
 import com.example.dmdatabaseapi.entity.ProxyConfig;
 import com.example.dmdatabaseapi.entity.ProxyRequest;
 import com.example.dmdatabaseapi.service.OracleSupport;
+import com.example.dmdatabaseapi.service.MySqlSupport;
 import org.springframework.context.annotation.DependsOn;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -29,7 +30,8 @@ public class ProxyRepository {
             rs.getInt("config_version"), (Integer) rs.getObject("tested_version"),
             rs.getString("last_test_message"), rs.getString("last_test_at"),
             rs.getString("token_hash"), rs.getString("token_cipher"),
-            rs.getString("created_at"), rs.getString("updated_at"), rs.getString("oracle_connection_mode"));
+            rs.getString("created_at"), rs.getString("updated_at"), rs.getString("oracle_connection_mode"),
+            MySqlSupport.sslMode(rs.getString("db_type"), rs.getString("mysql_ssl_mode")));
 
     public ProxyRepository(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
@@ -60,12 +62,13 @@ public class ProxyRepository {
             PreparedStatement ps = connection.prepareStatement("""
                     INSERT INTO proxy_config(
                         name, db_type, host, port, database_name, schema_name, username, password_cipher,
-                        max_rows, query_timeout_seconds, oracle_connection_mode, status, config_version, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', 1, ?, ?)
+                        max_rows, query_timeout_seconds, oracle_connection_mode, mysql_ssl_mode,
+                        status, config_version, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', 1, ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
             bindRequest(ps, request, passwordCipher);
-            ps.setString(12, now);
             ps.setString(13, now);
+            ps.setString(14, now);
             return ps;
         }, keyHolder);
         Number key = keyHolder.getKey();
@@ -75,18 +78,19 @@ public class ProxyRepository {
         return key.longValue();
     }
 
-    public void update(long id, ProxyRequest request, String passwordCipher) {
+    public void update(long id, ProxyRequest request, String passwordCipher, String mysqlSslMode) {
         jdbcTemplate.update("""
                 UPDATE proxy_config SET
                     name = ?, db_type = ?, host = ?, port = ?, database_name = ?, schema_name = ?,
-                    username = ?, password_cipher = ?, max_rows = ?, query_timeout_seconds = ?, oracle_connection_mode = ?,
+                    username = ?, password_cipher = ?, max_rows = ?, query_timeout_seconds = ?,
+                    oracle_connection_mode = ?, mysql_ssl_mode = ?,
                     status = 'DRAFT', config_version = config_version + 1, tested_version = NULL,
                     last_test_message = NULL, last_test_at = NULL, updated_at = ?
                 WHERE id = ?
                 """, request.name(), request.dbType(), request.host(), request.port(), request.database(),
                 blankToNull(request.schema()), request.username(), passwordCipher, request.maxRows(),
                 request.queryTimeoutSeconds(), OracleSupport.connectionMode(request.dbType(), request.oracleConnectionMode()),
-                Instant.now().toString(), id);
+                mysqlSslMode, Instant.now().toString(), id);
     }
 
     public void markTested(long id, int version, String message) {
@@ -133,6 +137,7 @@ public class ProxyRepository {
         ps.setInt(9, request.maxRows());
         ps.setInt(10, request.queryTimeoutSeconds());
         ps.setString(11, OracleSupport.connectionMode(request.dbType(), request.oracleConnectionMode()));
+        ps.setString(12, MySqlSupport.sslMode(request.dbType(), request.mysqlSslMode()));
     }
 
     private String blankToNull(String value) {

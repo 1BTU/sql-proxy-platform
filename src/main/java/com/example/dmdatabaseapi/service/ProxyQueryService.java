@@ -10,6 +10,7 @@ import java.sql.Connection;
 import java.sql.Blob;
 import java.sql.Clob;
 import java.sql.Statement;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLXML;
@@ -42,7 +43,7 @@ public class ProxyQueryService {
     }
 
     public QueryResult execute(ProxyConfig proxy, String sql) throws Exception {
-        String safeSql = PgSchemaPolicy.apply(sqlSafetyValidator.validate(sql, proxy), proxy);
+        var query = sqlSafetyValidator.prepare(sql, proxy);
         DataSource dataSource = dataSourceManager.get(proxy, proxyService.decryptPassword(proxy));
         List<Map<String, Object>> rows = new ArrayList<>();
         List<String> columns = new ArrayList<>();
@@ -54,12 +55,13 @@ public class ProxyQueryService {
             if (!OracleSupport.isOracle(proxy.dbType())) setReadOnlyCompatible(connection, proxy);
             try (OracleSupport.ReadOnlyTransaction transaction = OracleSupport.isOracle(proxy.dbType())
                     ? OracleSupport.beginReadOnly(connection, proxy.queryTimeoutSeconds()) : null;
-                 Statement statement = connection.createStatement()) {
+                 Statement statement = query.parameters().isEmpty()
+                         ? connection.createStatement() : connection.prepareStatement(query.sql())) {
                 statement.setQueryTimeout(proxy.queryTimeoutSeconds());
                 statement.setMaxRows(proxy.maxRows());
                 // The API accepts complete SQL, not a parameterized template. A Statement
                 // preserves native PG ?, ?| and ?& JSON operators without JDBC rewriting.
-                try (ResultSet resultSet = statement.executeQuery(safeSql)) {
+                try (ResultSet resultSet = executeQuery(statement, query)) {
                     ResultSetMetaData metadata = resultSet.getMetaData();
                     for (int i = 1; i <= metadata.getColumnCount(); i++) {
                         columns.add(metadata.getColumnLabel(i));
@@ -75,6 +77,14 @@ public class ProxyQueryService {
             }
         }
         return new QueryResult(rows, columns);
+    }
+
+    private ResultSet executeQuery(Statement statement, ReadOnlyCommands.Execution query) throws Exception {
+        if (statement instanceof PreparedStatement prepared && !query.parameters().isEmpty()) {
+            for (int i = 0; i < query.parameters().size(); i++) prepared.setString(i + 1, query.parameters().get(i));
+            return prepared.executeQuery();
+        }
+        return statement.executeQuery(query.sql());
     }
 
     private Object readJdbcValue(ResultSet resultSet, int columnIndex) throws Exception {

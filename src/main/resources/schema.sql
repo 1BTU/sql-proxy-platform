@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS proxy_config (
     database_name TEXT NOT NULL,
     schema_name TEXT,
     oracle_connection_mode TEXT,
+    mysql_ssl_mode TEXT,
     username TEXT NOT NULL,
     password_cipher TEXT NOT NULL,
     max_rows INTEGER NOT NULL DEFAULT 1000,
@@ -45,6 +46,40 @@ CREATE TABLE IF NOT EXISTS proxy_token (
 );
 
 CREATE INDEX IF NOT EXISTS idx_proxy_token_proxy_id ON proxy_token(proxy_id);
+
+-- Historical usage intentionally survives deleting credentials or proxies.
+CREATE TABLE IF NOT EXISTS token_usage_identity (
+    token_id INTEGER PRIMARY KEY,
+    proxy_id INTEGER NOT NULL,
+    proxy_name TEXT NOT NULL,
+    remark TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS token_usage_daily (
+    token_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    success_count INTEGER NOT NULL DEFAULT 0,
+    failure_count INTEGER NOT NULL DEFAULT 0,
+    last_called_at TEXT NOT NULL,
+    PRIMARY KEY (token_id, day)
+);
+CREATE INDEX IF NOT EXISTS idx_token_usage_day ON token_usage_daily(day);
+
+CREATE TABLE IF NOT EXISTS token_ip_allowlist (
+    token_id INTEGER NOT NULL,
+    network TEXT NOT NULL,
+    PRIMARY KEY(token_id, network)
+);
+CREATE TABLE IF NOT EXISTS token_ip_usage_daily (
+    token_id INTEGER NOT NULL,
+    ip TEXT NOT NULL,
+    day TEXT NOT NULL,
+    success_count INTEGER NOT NULL DEFAULT 0,
+    failure_count INTEGER NOT NULL DEFAULT 0,
+    denied_count INTEGER NOT NULL DEFAULT 0,
+    last_called_at TEXT NOT NULL,
+    PRIMARY KEY(token_id, ip, day)
+);
+CREATE INDEX IF NOT EXISTS idx_token_ip_usage_day ON token_ip_usage_daily(day, ip);
 
 -- 无损迁移旧版本中保存在 proxy_config 上的单 Token。
 INSERT OR IGNORE INTO proxy_token(proxy_id, remark, token_hash, token_cipher, created_at, updated_at)

@@ -2,6 +2,7 @@ package com.example.dmdatabaseapi.util;
 
 import org.springframework.http.HttpStatus;
 
+import javax.net.ssl.SSLException;
 import java.sql.SQLException;
 import java.sql.SQLSyntaxErrorException;
 import java.sql.SQLTimeoutException;
@@ -10,6 +11,34 @@ import java.util.Locale;
 /** 将底层数据库异常转换成不泄露连接信息的可操作错误提示。 */
 public final class QueryErrorClassifier {
     private QueryErrorClassifier() {
+    }
+
+    public static QueryError classifyMySqlTls(Throwable error, String errorId) {
+        var seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Throwable, Boolean>());
+        var pending = new java.util.ArrayDeque<Throwable>();
+        pending.add(error);
+        while (!pending.isEmpty() && seen.size() < 256) {
+            Throwable current = pending.removeFirst();
+            if (!seen.add(current)) continue;
+            if (current.getCause() != null) pending.add(current.getCause());
+            String message = current.getMessage() == null ? "" : current.getMessage().toLowerCase(Locale.ROOT);
+            if (current instanceof SQLException sql) {
+                if (sql.getNextException() != null) pending.add(sql.getNextException());
+                if (sql.getErrorCode() == 3159) {
+                    return result(HttpStatus.SERVICE_UNAVAILABLE, "MySQL 服务端要求加密连接，请将此代理的 TLS 模式设为强制 TLS 或证书验证模式", errorId);
+                }
+            }
+            if (message.contains("mysql_clear_password") && message.contains("ssl connection required")) {
+                return result(HttpStatus.SERVICE_UNAVAILABLE, "MySQL 认证插件 mysql_clear_password 要求加密连接，请将此代理的 TLS 模式设为强制 TLS 或证书验证模式", errorId);
+            }
+            if (message.contains("ssl connection required") && message.contains("not supported by server")) {
+                return result(HttpStatus.SERVICE_UNAVAILABLE, "MySQL 服务端未提供 TLS，请检查数据库的 TLS 配置及连接端口", errorId);
+            }
+            if (current instanceof SSLException || containsAny(message, "pkix path building failed", "sslhandshakeexception")) {
+                return result(HttpStatus.SERVICE_UNAVAILABLE, "MySQL TLS 握手失败，请检查数据库 TLS、受信任的 CA 证书及连接主机名", errorId);
+            }
+        }
+        return null;
     }
 
     public static QueryError classify(Throwable error, String errorId) {

@@ -17,8 +17,16 @@ public record ProxyRequest(
         String password,
         @NotNull @Min(1) @Max(100000) Integer maxRows,
         @NotNull @Min(1) @Max(600) Integer queryTimeoutSeconds,
-        String oracleConnectionMode
+        String oracleConnectionMode,
+        String mysqlSslMode
 ) {
+    public ProxyRequest(String name, String dbType, String host, Integer port, String database, String schema,
+                        String username, String password, Integer maxRows, Integer queryTimeoutSeconds,
+                        String oracleConnectionMode) {
+        this(name, dbType, host, port, database, schema, username, password, maxRows, queryTimeoutSeconds,
+                oracleConnectionMode, null);
+    }
+
     public ProxyRequest(String name, String dbType, String host, Integer port, String database, String schema,
                         String username, String password, Integer maxRows, Integer queryTimeoutSeconds) {
         this(name, dbType, host, port, database, schema, username, password, maxRows, queryTimeoutSeconds, null);

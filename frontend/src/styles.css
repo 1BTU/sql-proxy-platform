@@ -20,4 +20,18 @@ body { margin: 0; min-width: 320px; }
 .full-width { width: 100%; }
 .drawer-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 28px; }
 .code-block { white-space: pre-wrap; word-break: break-all; padding: 16px; border-radius: 10px; color: #dbeafe; background: #101827; max-height: 240px; overflow: auto; }
+.usage-toolbar { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.usage-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.usage-dashboard .ant-spin-container > .ant-card, .usage-cards { margin-bottom: 20px; }
+.usage-chart { display: flex; gap: 12px; overflow-x: auto; padding: 12px 0; }
+.usage-day { flex: 1 0 48px; text-align: center; display: flex; flex-direction: column; align-items: center; }
+.usage-bar-track { height: 150px; width: min(100%, 40px); display: flex; flex-direction: column; justify-content: flex-end; border-bottom: 1px solid #cbd5e1; }
+.usage-bar.success { background: #328969; }
+.usage-bar.failure { background: #d76a5e; }
+.usage-success { color: #23775b; }
+.usage-failure { color: #c7473c; }
+.usage-date, .usage-day-total { font-size: 12px; color: #59657a; padding: 6px 0; }
+.usage-details { margin-top: 16px; }
+.usage-details summary { cursor: pointer; color: #2463eb; padding-bottom: 8px; }
+@media (max-width: 720px) { .usage-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
 @media (max-width: 720px) { .app-header { padding: 0 16px; } .header-user { display: none; } .content { padding: 24px 12px; } .page-title { align-items: flex-start; } .form-grid { grid-template-columns: 1fr; gap: 0; } }

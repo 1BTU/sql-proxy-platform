@@ -70,6 +70,30 @@ class PgSchemaIntegrationTest {
         }
     }
 
+    @Test
+    void catalogCommandsListVisibleSchemasWithoutBypassingDataScope() throws Exception {
+        var proxy = proxies.create(request("metadata " + UUID.randomUUID(), "a"));
+        proxies.test(proxy.id());
+        var config = proxies.findPublishedByToken(proxies.publish(proxy.id()).token());
+        var schemas = queries.execute(config, "SHOW SCHEMAS").rows().stream()
+                .map(row -> row.get("schema_name")).toList();
+        assertTrue(schemas.containsAll(List.of("a", "b", "c")));
+        assertFalse(schemas.contains("no_usage"));
+        assertTrue(queries.execute(config, "SHOW TABLES FROM a").rows().stream()
+                .anyMatch(row -> "report".equals(row.get("table_name"))));
+        assertTrue(queries.execute(config, "DESC report").rows().stream()
+                .anyMatch(row -> "source".equals(row.get("column_name"))));
+        assertEquals("a", queries.execute(config, "TABLE report").rows().get(0).get("source"));
+        assertEquals(2, queries.execute(config, "VALUES (1), (2)").rows().size());
+        assertFalse(queries.execute(config, "EXPLAIN (FORMAT JSON) SELECT * FROM report").rows().isEmpty());
+        assertThrows(SecurityException.class, () -> queries.execute(config, "SHOW TABLES FROM b"));
+        assertThrows(SecurityException.class, () -> queries.execute(config, "DESCRIBE b.report"));
+        assertThrows(SecurityException.class, () -> queries.execute(config, "TABLE b.report"));
+        assertThrows(SecurityException.class, () -> queries.execute(config, "SELECT * FROM b.report"));
+        assertThrows(SecurityException.class, () -> queries.execute(config, "EXPLAIN SELECT * FROM b.report"));
+        assertThrows(IllegalArgumentException.class, () -> queries.execute(config, "EXPLAIN ANALYZE SELECT * FROM report"));
+    }
+
     private ProxyRequest request(String name, String schema) {
         // The fixture URL uses a standard host:port/database shape without credentials or properties.
         var uri = java.net.URI.create(System.getenv("SQL_PROXY_PG_TEST_URL").substring(5));
@@ -118,7 +142,12 @@ class PgSchemaIntegrationTest {
         var before = config(token);
         var pool = pools.get(before, proxies.decryptPassword(before));
         assertSame(pool, pools.get(before, proxies.decryptPassword(before)));
-        queries.execute(before, "SELECT set_config('search_path', 'b', false)");
+        assertThrows(IllegalArgumentException.class,
+                () -> queries.execute(before, "SELECT set_config('search_path', 'b', false)"));
+        // Simulate an existing dirty session directly without exposing a session mutation through the API.
+        try (Connection connection = pool.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("SET search_path TO b");
+        }
         assertEquals("a", queries.execute(before, "SELECT current_schema() AS schema").rows().get(0).get("schema"));
         assertEquals("a", source(before, "SELECT * FROM report"));
 

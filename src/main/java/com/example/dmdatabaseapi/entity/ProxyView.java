@@ -21,7 +21,8 @@ public record ProxyView(
         int tokenCount,
         String createdAt,
         String updatedAt,
-        String oracleConnectionMode
+        String oracleConnectionMode,
+        String mysqlSslMode
 ) {
     public static ProxyView from(ProxyConfig config, int tokenCount) {
         return new ProxyView(
@@ -29,6 +30,7 @@ public record ProxyView(
                 config.database(), config.schema(), config.username(), true,
                 config.maxRows(), config.queryTimeoutSeconds(), config.status(),
                 config.configVersion(), config.testedVersion(), config.lastTestMessage(),
-                config.lastTestAt(), tokenCount, config.createdAt(), config.updatedAt(), config.oracleConnectionMode());
+                config.lastTestAt(), tokenCount, config.createdAt(), config.updatedAt(), config.oracleConnectionMode(),
+                config.mysqlSslMode());
     }
 }

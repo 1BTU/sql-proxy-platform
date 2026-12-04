@@ -8,7 +8,11 @@ repo/
 
 # Deployment state and credentials
 data/
+data-test/
 secrets.env
+secrets-test.env
+config-test/
+docker-compose-test.yml
 .env
 .env.*
 !.env.example

@@ -5,6 +5,7 @@ import com.example.dmdatabaseapi.entity.ProxyConfig;
 import com.example.dmdatabaseapi.entity.PublicQueryRequest;
 import com.example.dmdatabaseapi.service.ProxyQueryService;
 import com.example.dmdatabaseapi.service.ProxyService;
+import com.example.dmdatabaseapi.service.MySqlSupport;
 import com.example.dmdatabaseapi.util.ResponseFormatter;
 import com.example.dmdatabaseapi.util.QueryErrorClassifier;
 import org.springframework.http.HttpStatus;
@@ -60,7 +61,9 @@ public class PublicQueryController {
             String errorId = UUID.randomUUID().toString().substring(0, 8);
             log.error("Public query failed: errorId={}, proxyId={}, dbType={}",
                     errorId, proxy.id(), proxy.dbType(), e);
-            QueryErrorClassifier.QueryError classified = QueryErrorClassifier.classify(e, errorId);
+            QueryErrorClassifier.QueryError classified = MySqlSupport.isMySql(proxy.dbType())
+                    ? QueryErrorClassifier.classifyMySqlTls(e, errorId) : null;
+            if (classified == null) classified = QueryErrorClassifier.classify(e, errorId);
             return ResponseEntity.status(classified.status())
                     .body(ApiResponse.error(classified.status().value(), classified.message()));
         }

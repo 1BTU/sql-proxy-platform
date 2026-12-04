@@ -26,6 +26,7 @@ class PlatformSchemaMigrationTest {
         migration.migrate();
         migration.migrate();
         assertNull(jdbc.queryForObject("SELECT oracle_connection_mode FROM proxy_config WHERE id=1", String.class));
+        assertNull(jdbc.queryForObject("SELECT mysql_ssl_mode FROM proxy_config WHERE id=1", String.class));
         assertEquals("cipher-before", jdbc.queryForObject("SELECT password_cipher FROM proxy_config WHERE id=1", String.class));
         assertEquals("PUBLISHED", jdbc.queryForObject("SELECT status FROM proxy_config WHERE id=1", String.class));
         assertEquals("bcrypt-before", jdbc.queryForObject("SELECT password_hash FROM admin_user WHERE id=1", String.class));

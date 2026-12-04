@@ -45,9 +45,7 @@ public class TargetDataSourceManager {
     public String jdbcUrl(ProxyConfig proxy) {
         String type = proxy.dbType().toLowerCase();
         return switch (type) {
-            case "mysql" -> String.format(
-                    "jdbc:mysql://%s:%d/%s?useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&useSSL=false",
-                    proxy.host(), proxy.port(), proxy.database());
+            case "mysql" -> MySqlSupport.jdbcUrl(proxy);
             case "postgresql", "postgres" -> String.format("jdbc:postgresql://%s:%d/%s",
                     proxy.host(), proxy.port(), proxy.database());
             case "oracle" -> OracleSupport.jdbcUrl(proxy);

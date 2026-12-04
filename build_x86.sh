@@ -3,8 +3,8 @@
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-IMAGE_NAME="${IMAGE_NAME:-sql-proxy-platform:v1.1.12}"
-TAR_NAME="${TAR_NAME:-sql-proxy-platform.tar}"
+IMAGE_NAME="sql-proxy-platform:stable"
+TAR_NAME="sql-proxy-platform.tar"
 OUTPUT_DIR="${OUTPUT_DIR:-${SCRIPT_DIR}/release}"
 FRONTEND_DIR="${SCRIPT_DIR}/frontend"
 STATIC_DIR="${SCRIPT_DIR}/src/main/resources/static"
@@ -27,15 +27,19 @@ echo "=== 4. 构建 linux/amd64 镜像 ==="
 DOCKER_DEFAULT_PLATFORM=linux/amd64 docker build --pull=false -t "${IMAGE_NAME}" "${SCRIPT_DIR}"
 
 echo "=== 5. 导出离线部署包 ==="
-mkdir -p "${OUTPUT_DIR}/config"
-docker save -o "${OUTPUT_DIR}/${TAR_NAME}" "${IMAGE_NAME}"
-cp "${SCRIPT_DIR}/deploy.sh" "${OUTPUT_DIR}/deploy.sh"
-cp "${SCRIPT_DIR}/src/main/resources/application-prod.yml" "${OUTPUT_DIR}/config/application-prod.yml"
-chmod +x "${OUTPUT_DIR}/deploy.sh"
+mkdir -p "${OUTPUT_DIR}"
+archive_tmp=$(mktemp "${OUTPUT_DIR}/.${TAR_NAME}.XXXXXX")
+trap 'rm -f -- "${archive_tmp}"' EXIT
+docker save -o "${archive_tmp}" "${IMAGE_NAME}"
+chmod 644 "${archive_tmp}"
+mv -f -- "${archive_tmp}" "${OUTPUT_DIR}/${TAR_NAME}"
+OUTPUT_DIR="${OUTPUT_DIR}" bash "${SCRIPT_DIR}/package_release.sh"
 
 echo "================================================================================"
 echo "构建完成"
 echo "镜像文件: ${OUTPUT_DIR}/${TAR_NAME}"
 echo "部署脚本: ${OUTPUT_DIR}/deploy.sh"
-echo "将 release 目录上传到 x86_64 Linux 服务器后执行: bash deploy.sh"
+echo "正式环境: bash deploy-3001.sh；独立测试: bash deploy-3002.sh"
+echo "完整包: ${OUTPUT_DIR}/sql-proxy-platform-full.tar.gz"
+echo "默认部署仅需镜像和 deploy.sh；多实例部署请同时复制两个端口入口脚本。"
 echo "================================================================================"

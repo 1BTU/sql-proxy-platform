@@ -15,8 +15,13 @@ public class PlatformSchemaMigration {
 
     @PostConstruct
     public void migrate() {
-        boolean exists = jdbc.queryForList("PRAGMA table_info(proxy_config)").stream()
-                .anyMatch(column -> "oracle_connection_mode".equals(column.get("name")));
-        if (!exists) jdbc.execute("ALTER TABLE proxy_config ADD COLUMN oracle_connection_mode TEXT");
+        var columns = jdbc.queryForList("PRAGMA table_info(proxy_config)").stream()
+                .map(column -> column.get("name")).toList();
+        if (!columns.contains("oracle_connection_mode")) {
+            jdbc.execute("ALTER TABLE proxy_config ADD COLUMN oracle_connection_mode TEXT");
+        }
+        if (!columns.contains("mysql_ssl_mode")) {
+            jdbc.execute("ALTER TABLE proxy_config ADD COLUMN mysql_ssl_mode TEXT");
+        }
     }
 }
