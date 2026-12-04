@@ -79,13 +79,18 @@
 
 ### 1. 构建离线部署包
 
-在具备 **Java 21、Maven 3.9+、Node.js 20+ 和 Docker** 的 Linux x86_64 构建机上执行；构建阶段需要访问依赖仓库。
+在具备 **Java 21、Maven 3.9+、Node.js 20+ 和 Docker** 的构建机上执行；构建阶段需要访问依赖仓库。按部署服务器架构选择脚本，跨架构构建需 Docker 构建器支持目标架构。
 
 ```bash
 git clone https://github.com/1BTU/sql-proxy-platform.git
 cd sql-proxy-platform
+# x86_64 / AMD64 服务器
 bash build_x86.sh
+# ARM64 / aarch64 服务器改用以下命令
+bash build_arm64.sh
 ```
+
+两个脚本分别构建 `linux/amd64` 和 `linux/arm64` 镜像，部署脚本和默认端口相同。默认都写入 `release/` 并使用固定文件名、镜像标签；先后构建会替换同名产物。如需同时保留两种架构的包，可分别指定 `OUTPUT_DIR=release/amd64` 和 `OUTPUT_DIR=release/arm64`。这些包是单架构镜像，需按服务器架构选择。
 
 产物位于 `release/`：
 
@@ -100,7 +105,7 @@ release/
 
 ### 2. 在服务器上启动
 
-把 `sql-proxy-platform.tar` 和 `deploy.sh` 放在装有 **Docker、Compose 和 curl** 的 Linux x86_64 服务器的同一个目录，进入该目录执行：
+把与服务器架构匹配的 `sql-proxy-platform.tar` 和 `deploy.sh` 放在装有 **Docker、Compose 和 curl** 的 Linux x86_64 或 ARM64 服务器的同一个目录，进入该目录执行：
 
 ```bash
 bash deploy.sh

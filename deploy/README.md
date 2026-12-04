@@ -4,7 +4,7 @@
 
 ## 新服务器
 
-要求 Linux x86_64、Docker、Docker Compose、curl。完整包解压后执行：
+要求 Linux x86_64 或 ARM64、Docker、Docker Compose、curl。镜像必须与服务器架构匹配：源码中的 `build_x86.sh` 构建 AMD64 包，`build_arm64.sh` 构建 ARM64 包；两者使用相同文件名，不是同时支持两种架构的通用镜像。完整包解压后执行：
 
 ```bash
 tar -xzf sql-proxy-platform-full.tar.gz
